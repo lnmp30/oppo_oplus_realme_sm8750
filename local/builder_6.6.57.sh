@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# 固定到已通过完整编译验证的 BakaSU 提交，防止上游 main 变动导致 SUSFS 补丁与源码接口不匹配
+BAKASU_COMMIT="${BAKASU_COMMIT:-177b01445693d697d8d0bfb03b9a07debbdd9053}"
+
 # ===== 获取脚本目录 =====
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -115,7 +118,13 @@ echo "CONFIG_LOCALVERSION_AUTO=n" >> ./common/arch/arm64/configs/gki_defconfig
 # ===== 拉取 KSU 并设置版本号 =====
 if [[ $KSU_BRANCH == [yYrR] ]]; then
   echo ">>> 拉取 BakaSU 并设置版本（由于SukiSU长期未维护无法正常编译，且BakaSU兼容sukisu管理器，故SukiSU源码仓库已重定向为bakasu）..."
-  curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
+  curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s "$BAKASU_COMMIT"
+  actual_commit=$(git -C ./KernelSU rev-parse HEAD)
+  if [[ "$actual_commit" != "$BAKASU_COMMIT" ]]; then
+    echo "BakaSU 提交不匹配：期望 $BAKASU_COMMIT，实际 $actual_commit"
+    exit 1
+  fi
+  echo "BakaSU 已固定到 $actual_commit"
   echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@cctv18"' >> ./common/arch/arm64/configs/gki_defconfig
 elif [[ "$KSU_BRANCH" == "n" || "$KSU_BRANCH" == "N" ]]; then
   echo ">>> 拉取 KernelSU Next 并设置版本..."
