@@ -3,8 +3,6 @@ set -e
 
 # 固定到已通过完整编译验证的 BakaSU 提交，防止上游 main 变动导致 SUSFS 补丁与源码接口不匹配
 BAKASU_COMMIT="${BAKASU_COMMIT:-177b01445693d697d8d0bfb03b9a07debbdd9053}"
-# 原版 KernelSU 固定到与 SUSFS 集成补丁基线匹配的提交，避免上游 SELinux 改动导致补丁错配
-OFFICIAL_KSU_COMMIT="${OFFICIAL_KSU_COMMIT:-a142d89611cdc1accbb633da050fee30673f4a2b}"
 
 # ===== 获取脚本目录 =====
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -143,13 +141,8 @@ elif [[ "$KSU_BRANCH" == "n" || "$KSU_BRANCH" == "N" ]]; then
   patch -p2 -N -F 3 < apk_sign.patch || true
 elif [[ "$KSU_BRANCH" == "k" || "$KSU_BRANCH" == "K" ]]; then
   echo "正在配置原版 KernelSU (tiann/KernelSU)..."
-  curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s "$OFFICIAL_KSU_COMMIT"
-  actual_commit=$(git -C ./KernelSU rev-parse HEAD)
-  if [[ "$actual_commit" != "$OFFICIAL_KSU_COMMIT" ]]; then
-    echo "原版 KernelSU 提交不匹配：期望 $OFFICIAL_KSU_COMMIT，实际 $actual_commit"
-    exit 1
-  fi
-  echo "原版 KernelSU 已固定到 $actual_commit"
+  curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
+  echo ">>> 原版 KernelSU 当前提交：$(git -C ./KernelSU rev-parse --short HEAD)"
   cd ./KernelSU
   KSU_VERSION=$(($(git rev-list --count HEAD) + 30000))
   sed -i "s/DKSU_VERSION=16/DKSU_VERSION=${KSU_VERSION}/" kernel/Kbuild
@@ -176,8 +169,22 @@ fi
 cd "$WORKDIR/kernel_workspace"
 if [[ "$KSU_BRANCH" == [kK] && "$APPLY_SUSFS" == [yY] ]]; then
   cp ./susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./KernelSU/
+  cp "$SCRIPT_DIR/../other_patch/susfs/selinux_hide.c" ./KernelSU/susfs_ksu_selinux_hide.c
+  cp "$SCRIPT_DIR/../other_patch/susfs/fix_ksu_rules.py" ./KernelSU/fix_ksu_rules.py
   cd ./KernelSU
-  patch -p1 -F 3 < 10_enable_susfs_for_ksu.patch || true
+  if ! git apply --whitespace=nowarn 10_enable_susfs_for_ksu.patch 2>/dev/null; then
+    echo ">>> SUSFS KernelSU 补丁与当前 KernelSU 存在冲突，应用兼容修复..."
+    git apply --reject --whitespace=nowarn 10_enable_susfs_for_ksu.patch || true
+    cp susfs_ksu_selinux_hide.c kernel/feature/selinux_hide.c
+    python3 fix_ksu_rules.py kernel/selinux/rules.c
+    rm -f kernel/feature/selinux_hide.c.rej kernel/selinux/rules.c.rej
+    if find kernel -name '*.rej' | grep -q .; then
+      echo ">>> 存在未兼容的 SUSFS 补丁冲突文件："
+      find kernel -name '*.rej' -print
+      exit 1
+    fi
+  fi
+  rm -f susfs_ksu_selinux_hide.c fix_ksu_rules.py
 fi
 cd "$WORKDIR/kernel_workspace"
 
